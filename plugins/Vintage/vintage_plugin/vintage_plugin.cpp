@@ -1,0 +1,24 @@
+/*
+==============================================================================
+
+BEGIN_JUCE_MODULE_DECLARATION
+
+   ID:            vintage_plugin
+   vendor:        VibeKnobs
+   version:       0.1.0
+   name:          Glow Plugin
+   description:   Glow (warmth -> shine) plugin
+   dependencies:  juce_audio_processors, vibe_core
+
+   website:       
+   license:       Unlicense
+
+END_JUCE_MODULE_DECLARATION
+
+==============================================================================
+*/
+
+#include "vintage_plugin.h"
+
+#include "source/PluginProcessor.cpp"
+#include "source/PluginEditor.cpp"
