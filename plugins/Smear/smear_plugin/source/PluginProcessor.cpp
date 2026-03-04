@@ -53,7 +53,13 @@ bool PluginProcessor::isMidiEffect() const {
 }
 
 double PluginProcessor::getTailLengthSeconds() const {
-  return 0.0;
+  float smear = apvts.getRawParameterValue("smear")->load();
+  float mappedSmear = vibe_core::SweetSpotCurve::map(smear, 0.7f, 1.8f);
+  
+  // Smear is essentially a diffusion network.
+  // Delay times go up to ~15ms, and with multiple stages and feedback (~0.7),
+  // the tail can ring out for maybe half a second to a second.
+  return juce::jmap(mappedSmear, 0.0f, 1.8f, 0.0f, 1.0f);
 }
 
 int PluginProcessor::getNumPrograms() {
@@ -127,9 +133,12 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   }
   
   lfo.prepare(spec);
+  lfo.initialise([](float x) { return std::sin(x); });
+  
+  envFollower = 0.0f;
   
   smoothedSmear.reset(sampleRate, 0.05);
-  
+
   updateParameters();
 }
 

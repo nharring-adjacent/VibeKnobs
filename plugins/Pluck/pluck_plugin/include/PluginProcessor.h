@@ -48,6 +48,7 @@ private:
   
   // Hard clip
   juce::dsp::WaveShaper<float> clipper;
+  std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
   
   // Punch EQ
   juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> lowShelf;

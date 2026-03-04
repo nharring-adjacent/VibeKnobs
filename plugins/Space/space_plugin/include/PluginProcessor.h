@@ -44,6 +44,9 @@ private:
 
   juce::dsp::Reverb reverb;
 
+  // Smoothed parameters
+  juce::SmoothedValue<float> smoothedSpace;
+
   // Helper variables
   double currentSampleRate { 44100.0 };
 

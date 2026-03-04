@@ -20,6 +20,9 @@ PluginProcessor::PluginProcessor()
 #endif
       ),
       apvts(*this, nullptr, "Parameters", createParameterLayout()) {
+      
+    // 2x oversampling (factor 1 = 2^1)
+    oversampling = std::make_unique<juce::dsp::Oversampling<float>>(2, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true);
 }
 
 const juce::String PluginProcessor::getName() const {
@@ -80,13 +83,20 @@ void PluginProcessor::changeProgramName(int index,
 
 void PluginProcessor::updateParameters() {
   float crush = apvts.getRawParameterValue("crush")->load();
-  float mappedCrush = vibe_core::SweetSpotCurve::map(crush, 0.8f, 2.0f);
+  smoothedCrush.setTargetValue(crush);
+  float currentCrush = smoothedCrush.getNextValue();
+  float mappedCrush = vibe_core::SweetSpotCurve::map(currentCrush, 0.8f, 2.0f);
+  
+  double sampleRateToUse = currentSampleRate;
+  if (oversampling != nullptr) {
+      sampleRateToUse *= oversampling->getOversamplingFactor();
+  }
   
   // Resonant lowpass to filter out harsh aliasing
   float cutFreq = juce::jmap(mappedCrush, 20000.0f, 1000.0f);
   float resonance = juce::jmap(mappedCrush, 0.707f, 2.5f);
   *resLowpassFilter.state = *juce::dsp::IIR::Coefficients<float>::makeLowPass(
-      currentSampleRate, cutFreq, resonance);
+      sampleRateToUse, cutFreq, resonance);
 }
 
 void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
@@ -100,15 +110,26 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   autoGain.prepare(spec);
   limiter.prepare(spec);
   
-  resLowpassFilter.prepare(spec);
+  oversampling->initProcessing(samplesPerBlock);
+  
+  juce::dsp::ProcessSpec oversampledSpec = spec;
+  oversampledSpec.sampleRate = sampleRate * oversampling->getOversamplingFactor();
+  oversampledSpec.maximumBlockSize = (juce::uint32)(samplesPerBlock * oversampling->getOversamplingFactor());
+  
+  resLowpassFilter.prepare(oversampledSpec);
   
   lastSample.resize(getTotalNumOutputChannels(), 0.0f);
   phase = 0.0f;
+  
+  smoothedCrush.reset(sampleRate, 0.05);
+  
+  setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
   
   updateParameters();
 }
 
 void PluginProcessor::releaseResources() {
+  oversampling->reset();
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -150,27 +171,31 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
   autoGain.measureInput(buffer);
 
-  float crush = apvts.getRawParameterValue("crush")->load();
-  float mappedCrush = vibe_core::SweetSpotCurve::map(crush, 0.8f, 2.0f);
+  float currentCrush = smoothedCrush.getCurrentValue();
+  float mappedCrush = vibe_core::SweetSpotCurve::map(currentCrush, 0.8f, 2.0f);
 
   juce::dsp::AudioBlock<float> block(buffer);
-  juce::dsp::ProcessContextReplacing<float> context(block);
+  juce::dsp::AudioBlock<float> oversampledBlock = oversampling->processSamplesUp(block);
+  juce::dsp::ProcessContextReplacing<float> context(oversampledBlock);
 
   // Bit crushing and sample rate reduction parameters
   float bits = juce::jmap(mappedCrush, 24.0f, 4.0f);
   float rateRatio = juce::jmap(mappedCrush, 1.0f, 0.05f); // 1 = normal, 0.05 = heavily reduced
 
+  // Adjust rate ratio for oversampling
+  rateRatio /= oversampling->getOversamplingFactor();
+
   float steps = std::pow(2.0f, bits);
 
-  for (int channel = 0; channel < totalNumInputChannels; ++channel) {
-      auto* channelData = buffer.getWritePointer(channel);
+  for (size_t channel = 0; channel < oversampledBlock.getNumChannels(); ++channel) {
+      auto* channelData = oversampledBlock.getChannelPointer(channel);
       
       // We process channel 0 to advance the phase, then reuse that phase for other channels
       // Note: Phase should really only be advanced ONCE per sample frame across all channels.
       // So we'll save the initial phase for this block.
       float initialPhase = phase;
       
-      for (int i = 0; i < buffer.getNumSamples(); ++i) {
+      for (size_t i = 0; i < oversampledBlock.getNumSamples(); ++i) {
           float sample = channelData[i];
           
           // Sample rate reduction (Sample and Hold)
@@ -204,14 +229,17 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
   }
   
   // Advance phase for next block
-  phase += buffer.getNumSamples() * rateRatio;
+  phase += oversampledBlock.getNumSamples() * rateRatio;
   phase = std::fmod(phase, 1.0f);
 
   // Apply resonant filter
   resLowpassFilter.process(context);
+  
+  oversampling->processSamplesDown(block);
 
   autoGain.apply(buffer);
-  limiter.process(context);
+  juce::dsp::ProcessContextReplacing<float> outContext(block);
+  limiter.process(outContext);
 }
 
 bool PluginProcessor::hasEditor() const {

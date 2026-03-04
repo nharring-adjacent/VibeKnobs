@@ -21,6 +21,9 @@ PluginProcessor::PluginProcessor()
       ),
       apvts(*this, nullptr, "Parameters", createParameterLayout()) {
       
+  // 2x oversampling
+  oversampling = std::make_unique<juce::dsp::Oversampling<float>>(2, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true);
+      
   noiseOsc.initialise([](float) {
       return (juce::Random::getSystemRandom().nextFloat() * 2.0f) - 1.0f;
   });
@@ -91,17 +94,22 @@ void PluginProcessor::updateParameters() {
   float currentVintage = smoothedVintage.getNextValue();
   float mappedVintage = vibe_core::SweetSpotCurve::map(currentVintage, 0.75f, 1.5f);
   
+  double sampleRateToUse = currentSampleRate;
+  if (oversampling != nullptr) {
+      sampleRateToUse *= oversampling->getOversamplingFactor();
+  }
+  
   // Bandwidth limitation
   float hpFreq = juce::jmap(mappedVintage, 20.0f, 400.0f);
   float lpFreq = juce::jmap(mappedVintage, 20000.0f, 3000.0f);
   
-  *highpass.state = *juce::dsp::IIR::Coefficients<float>::makeHighPass(currentSampleRate, hpFreq, 0.707f);
-  *lowpass.state = *juce::dsp::IIR::Coefficients<float>::makeLowPass(currentSampleRate, lpFreq, 0.707f);
+  *highpass.state = *juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRateToUse, hpFreq, 0.707f);
+  *lowpass.state = *juce::dsp::IIR::Coefficients<float>::makeLowPass(sampleRateToUse, lpFreq, 0.707f);
   
   // Mid push
   float midGain = juce::jmap(mappedVintage, 0.0f, 6.0f);
   *midPush.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(
-      currentSampleRate, 1500.0f, 0.707f, juce::Decibels::decibelsToGain(midGain));
+      sampleRateToUse, 1500.0f, 0.707f, juce::Decibels::decibelsToGain(midGain));
       
   // Modulate LFO rates slightly based on the knob
   wowLfo.setFrequency(juce::jmap(mappedVintage, 0.5f, 1.5f));
@@ -119,16 +127,23 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   autoGain.prepare(spec);
   limiter.prepare(spec);
   
-  saturator.prepare(spec);
+  oversampling->initProcessing(samplesPerBlock);
+  
+  juce::dsp::ProcessSpec oversampledSpec = spec;
+  oversampledSpec.sampleRate = sampleRate * oversampling->getOversamplingFactor();
+  oversampledSpec.maximumBlockSize = (juce::uint32)(samplesPerBlock * oversampling->getOversamplingFactor());
+  
+  saturator.prepare(oversampledSpec);
   saturator.functionToUse = [](float x) {
       // Asymmetrical soft clip
       return std::tanh(x + 0.1f * x * x);
   };
   
-  highpass.prepare(spec);
-  lowpass.prepare(spec);
-  midPush.prepare(spec);
+  highpass.prepare(oversampledSpec);
+  lowpass.prepare(oversampledSpec);
+  midPush.prepare(oversampledSpec);
   
+  // Keep delay and LFOs at original sample rate since they process before oversampling
   wowFlutterDelay.prepare(spec);
   wowFlutterDelay.setMaximumDelayInSamples(sampleRate * 0.05); // 50ms max delay
   
@@ -138,10 +153,13 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   
   smoothedVintage.reset(sampleRate, 0.05);
   
+  setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
+  
   updateParameters();
 }
 
 void PluginProcessor::releaseResources() {
+  oversampling->reset();
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -217,18 +235,38 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
       }
   }
 
+  // Oversample the non-linear saturator and EQs
+  juce::dsp::AudioBlock<float> oversampledBlock = oversampling->processSamplesUp(block);
+  juce::dsp::ProcessContextReplacing<float> oversampledContext(oversampledBlock);
+
   // 2. Saturation
   float drive = juce::jmap(mappedVintage, 1.0f, 4.0f);
-  buffer.applyGain(drive);
-  saturator.process(context);
-  buffer.applyGain(1.0f / drive);
+  
+  for (size_t ch = 0; ch < oversampledBlock.getNumChannels(); ++ch)
+  {
+      auto* ptr = oversampledBlock.getChannelPointer(ch);
+      for (size_t i = 0; i < oversampledBlock.getNumSamples(); ++i)
+          ptr[i] *= drive;
+  }
+  
+  saturator.process(oversampledContext);
+  
+  float invDrive = 1.0f / drive;
+  for (size_t ch = 0; ch < oversampledBlock.getNumChannels(); ++ch)
+  {
+      auto* ptr = oversampledBlock.getChannelPointer(ch);
+      for (size_t i = 0; i < oversampledBlock.getNumSamples(); ++i)
+          ptr[i] *= invDrive;
+  }
 
   // 3. EQ / Bandwidth
-  highpass.process(context);
-  lowpass.process(context);
-  midPush.process(context);
+  highpass.process(oversampledContext);
+  lowpass.process(oversampledContext);
+  midPush.process(oversampledContext);
+  
+  oversampling->processSamplesDown(block);
 
-  // 4. Noise
+  // 4. Noise (apply to non-oversampled buffer to save CPU and it doesn't need anti-aliasing)
   float noiseLevel = juce::jmap(mappedVintage, 0.0f, 0.02f); // Gentle noise
   if (noiseLevel > 0.0f) {
       for (int ch = 0; ch < totalNumInputChannels; ++ch) {
@@ -259,7 +297,8 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
   }
 
   autoGain.apply(buffer);
-  limiter.process(context);
+  juce::dsp::ProcessContextReplacing<float> outContext(block);
+  limiter.process(outContext);
 }
 
 bool PluginProcessor::hasEditor() const {

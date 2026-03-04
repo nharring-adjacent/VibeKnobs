@@ -48,6 +48,7 @@ private:
   
   // Clipping / Distortion
   juce::dsp::WaveShaper<float> clipper;
+  std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
   
   // Transient push
   float envFollower { 0.0f };

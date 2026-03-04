@@ -43,6 +43,7 @@ private:
   vibe_core::SafetyLimiter limiter;
 
   juce::dsp::WaveShaper<float> saturator;
+  std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
   
   // High and Low pass filters for bandwidth limitation (phone/radio)
   juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> lowpass;

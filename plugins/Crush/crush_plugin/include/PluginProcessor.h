@@ -44,11 +44,16 @@ private:
 
   juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> resLowpassFilter;
   
+  std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
+  
   // Phase variable for sample rate reduction
   float phase { 0.0f };
   
   // Last sample for hold in SRR
   std::vector<float> lastSample;
+  
+  // Smoothed parameters
+  juce::SmoothedValue<float> smoothedCrush;
 
   // Helper variables
   double currentSampleRate { 44100.0 };

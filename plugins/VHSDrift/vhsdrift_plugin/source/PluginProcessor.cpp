@@ -89,7 +89,9 @@ void PluginProcessor::changeProgramName(int index,
 
 void PluginProcessor::updateParameters() {
   float drift = apvts.getRawParameterValue("drift")->load();
-  float mappedDrift = vibe_core::SweetSpotCurve::map(drift, 0.75f, 1.5f);
+  smoothedDrift.setTargetValue(drift);
+  float currentDrift = smoothedDrift.getNextValue();
+  float mappedDrift = vibe_core::SweetSpotCurve::map(currentDrift, 0.75f, 1.5f);
   
   // Head bump (low frequency emphasis)
   float bumpGainDb = juce::jmap(mappedDrift, 0.0f, 4.5f);
@@ -104,7 +106,7 @@ void PluginProcessor::updateParameters() {
       
   // Update LFO frequencies
   wowLfo.setFrequency(juce::jmap(mappedDrift, 0.5f, 2.5f));
-  flutterLfo.setFrequency(juce::jmap(mappedDrift, 8.0f, 25.0f));
+  flutterLfo.setFrequency(juce::jmap(mappedDrift, 5.0f, 15.0f));
 }
 
 void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
@@ -125,14 +127,21 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   delayLine.setMaximumDelayInSamples(sampleRate * 0.1); // Max 100ms
   
   wowLfo.prepare(spec);
+  wowLfo.initialise([](float x) { return std::sin(x); });
+  
   flutterLfo.prepare(spec);
+  flutterLfo.initialise([](float x) { return std::sin(x); });
+  
   noiseGen.prepare(spec);
+  noiseGen.initialise([](float) { return (juce::Random::getSystemRandom().nextFloat() * 2.0f) - 1.0f; });
   
   softClip.prepare(spec);
   softClip.functionToUse = [](float x) {
-      return std::tanh(x * 1.5f) / 1.5f;
+      return std::tanh(x);
   };
   
+  smoothedDrift.reset(sampleRate, 0.05);
+
   updateParameters();
 }
 
@@ -174,8 +183,8 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
   autoGain.measureInput(buffer);
 
-  float drift = apvts.getRawParameterValue("drift")->load();
-  float mappedDrift = vibe_core::SweetSpotCurve::map(drift, 0.75f, 1.5f);
+  float currentDrift = smoothedDrift.getCurrentValue();
+  float mappedDrift = vibe_core::SweetSpotCurve::map(currentDrift, 0.75f, 1.5f);
 
   juce::dsp::AudioBlock<float> block(buffer);
   juce::dsp::ProcessContextReplacing<float> context(block);

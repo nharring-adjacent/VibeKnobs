@@ -56,6 +56,9 @@ private:
   std::vector<int> zeroCrossings;
   std::vector<float> subPhase;
 
+  // Smoothed parameters
+  juce::SmoothedValue<float> smoothedSubpump;
+
   // Helper variables
   double currentSampleRate { 44100.0 };
 

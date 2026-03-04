@@ -54,6 +54,9 @@ private:
   juce::dsp::Oscillator<float> lfoLeft;
   juce::dsp::Oscillator<float> lfoRight;
 
+  // Smoothed parameters
+  juce::SmoothedValue<float> smoothedWiden;
+
   // Helper variables
   float currentWidth { 1.0f };
   double currentSampleRate { 44100.0 };

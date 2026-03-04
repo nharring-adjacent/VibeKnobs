@@ -83,7 +83,9 @@ void PluginProcessor::changeProgramName(int index,
 
 void PluginProcessor::updateParameters() {
   float widen = apvts.getRawParameterValue("widen")->load();
-  float mappedWiden = vibe_core::SweetSpotCurve::map(widen, 0.8f, 2.0f);
+  smoothedWiden.setTargetValue(widen);
+  float currentWiden = smoothedWiden.getNextValue();
+  float mappedWiden = vibe_core::SweetSpotCurve::map(currentWiden, 0.8f, 2.0f);
   
   currentWidth = juce::jmap(mappedWiden, 1.0f, 2.5f);
   
@@ -117,8 +119,12 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   allpassRight.prepare(spec);
   
   lfoLeft.prepare(spec);
+  lfoLeft.initialise([](float x) { return std::sin(x); });
   lfoRight.prepare(spec);
+  lfoRight.initialise([](float x) { return std::sin(x); });
   
+  smoothedWiden.reset(sampleRate, 0.05);
+
   updateParameters();
 }
 
@@ -160,8 +166,8 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
   autoGain.measureInput(buffer);
 
-  float widen = apvts.getRawParameterValue("widen")->load();
-  float mappedWiden = vibe_core::SweetSpotCurve::map(widen, 0.8f, 2.0f);
+  float currentWiden = smoothedWiden.getCurrentValue();
+  float mappedWiden = vibe_core::SweetSpotCurve::map(currentWiden, 0.8f, 2.0f);
 
   // If input is mono, we want to create a pseudo-stereo effect first
   // The simplest pseudo-stereo is the Haas effect (delay one side)

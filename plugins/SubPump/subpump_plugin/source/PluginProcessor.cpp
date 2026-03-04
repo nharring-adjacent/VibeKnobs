@@ -80,7 +80,9 @@ void PluginProcessor::changeProgramName(int index,
 
 void PluginProcessor::updateParameters() {
   float subpump = apvts.getRawParameterValue("subpump")->load();
-  float mappedSub = vibe_core::SweetSpotCurve::map(subpump, 0.75f, 1.5f);
+  smoothedSubpump.setTargetValue(subpump);
+  float currentSubpump = smoothedSubpump.getNextValue();
+  float mappedSub = vibe_core::SweetSpotCurve::map(currentSubpump, 0.75f, 1.5f);
   
   // Highpass the direct signal to make room for sub if turned up high
   float hpFreq = juce::jmap(mappedSub, 20.0f, 80.0f);
@@ -95,7 +97,7 @@ void PluginProcessor::updateParameters() {
 
 void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   currentSampleRate = sampleRate;
-  
+
   juce::dsp::ProcessSpec spec;
   spec.sampleRate = sampleRate;
   spec.maximumBlockSize = samplesPerBlock;
@@ -109,14 +111,15 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   
   subSaturator.prepare(spec);
   subSaturator.functionToUse = [](float x) {
-      // Gentle soft clip for harmonics
-      return std::tanh(x * 2.0f) / 2.0f;
+      return std::tanh(x * 2.0f); // Warm saturation for the sub
   };
   
   prevSamples.resize(getTotalNumOutputChannels(), 0.0f);
   zeroCrossings.resize(getTotalNumOutputChannels(), 0);
   subPhase.resize(getTotalNumOutputChannels(), 1.0f);
   
+  smoothedSubpump.reset(sampleRate, 0.05);
+
   updateParameters();
 }
 
@@ -164,8 +167,8 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
   autoGain.measureInput(buffer);
 
-  float subpump = apvts.getRawParameterValue("subpump")->load();
-  float mappedSub = vibe_core::SweetSpotCurve::map(subpump, 0.75f, 1.5f);
+  float currentSubpump = smoothedSubpump.getCurrentValue();
+  float mappedSub = vibe_core::SweetSpotCurve::map(currentSubpump, 0.75f, 1.5f);
   
   float subGain = juce::jmap(mappedSub, 0.0f, 2.5f);
 

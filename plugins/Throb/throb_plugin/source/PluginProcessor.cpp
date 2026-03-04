@@ -109,9 +109,12 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   hpFilter.setCutoffFrequency(300.0f);
   
   lfo.prepare(spec);
+  lfo.initialise([](float x) { return std::sin(x); });
+  
+  envFollower = 0.0f;
   
   smoothedThrob.reset(sampleRate, 0.05);
-  
+
   updateParameters();
 }
 

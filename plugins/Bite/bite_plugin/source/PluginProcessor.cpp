@@ -20,6 +20,9 @@ PluginProcessor::PluginProcessor()
 #endif
       ),
       apvts(*this, nullptr, "Parameters", createParameterLayout()) {
+      
+    // 2x oversampling (factor 1 = 2^1)
+    oversampling = std::make_unique<juce::dsp::Oversampling<float>>(2, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true);
 }
 
 const juce::String PluginProcessor::getName() const {
@@ -84,13 +87,18 @@ void PluginProcessor::updateParameters() {
   float currentBite = smoothedBite.getNextValue();
   float mappedBite = vibe_core::SweetSpotCurve::map(currentBite, 0.5f, 1.5f);
   
+  double sampleRateToUse = currentSampleRate;
+  if (oversampling != nullptr) {
+      sampleRateToUse *= oversampling->getOversamplingFactor();
+  }
+  
   float midGainDb = juce::jmap(mappedBite, 0.0f, 12.0f);
   *midBand.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(
-      currentSampleRate, 2500.0f, 0.5f, juce::Decibels::decibelsToGain(midGainDb));
+      sampleRateToUse, 2500.0f, 0.5f, juce::Decibels::decibelsToGain(midGainDb));
       
   float highCutDb = juce::jmap(mappedBite, 0.0f, -4.0f);
   *highShelf.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf(
-      currentSampleRate, 7000.0f, 0.707f, juce::Decibels::decibelsToGain(highCutDb));
+      sampleRateToUse, 7000.0f, 0.707f, juce::Decibels::decibelsToGain(highCutDb));
 }
 
 void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
@@ -104,10 +112,16 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   autoGain.prepare(spec);
   limiter.prepare(spec);
   
-  midBand.prepare(spec);
-  highShelf.prepare(spec);
+  oversampling->initProcessing(samplesPerBlock);
   
-  clipper.prepare(spec);
+  juce::dsp::ProcessSpec oversampledSpec = spec;
+  oversampledSpec.sampleRate = sampleRate * oversampling->getOversamplingFactor();
+  oversampledSpec.maximumBlockSize = (juce::uint32)(samplesPerBlock * oversampling->getOversamplingFactor());
+  
+  midBand.prepare(oversampledSpec);
+  highShelf.prepare(oversampledSpec);
+  
+  clipper.prepare(oversampledSpec);
   clipper.functionToUse = [](float x) {
       // Asymmetric saturation for more even harmonics (crunch/bite)
       if (x > 0.0f) {
@@ -118,11 +132,16 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   };
   
   smoothedBite.reset(sampleRate, 0.05);
+  envFollower = 0.0f;
+  delayedEnv = 0.0f;
+  
+  setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
   
   updateParameters();
 }
 
 void PluginProcessor::releaseResources() {
+  oversampling->reset();
 }
 
 bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -197,31 +216,49 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
   midBand.process(context);
   highShelf.process(context);
 
+  juce::dsp::AudioBlock<float> oversampledBlock = oversampling->processSamplesUp(block);
+  juce::dsp::ProcessContextReplacing<float> oversampledContext(oversampledBlock);
+
   // 3. Clipping / Distortion
   float drive = juce::jmap(mappedBite, 1.0f, 4.0f);
-  buffer.applyGain(drive);
+  
+  for (size_t ch = 0; ch < oversampledBlock.getNumChannels(); ++ch) {
+      auto* ptr = oversampledBlock.getChannelPointer(ch);
+      for (size_t i = 0; i < oversampledBlock.getNumSamples(); ++i)
+          ptr[i] *= drive;
+  }
   
   float wetRatio = juce::jmap(mappedBite, 0.0f, 0.8f);
   
   if (wetRatio > 0.01f) {
-      juce::AudioBuffer<float> dryBuffer;
-      dryBuffer.makeCopyOf(buffer);
+      juce::AudioBuffer<float> dryBuffer(oversampledBlock.getNumChannels(), oversampledBlock.getNumSamples());
+      for (size_t ch = 0; ch < oversampledBlock.getNumChannels(); ++ch) {
+          dryBuffer.copyFrom((int)ch, 0, oversampledBlock.getChannelPointer(ch), (int)oversampledBlock.getNumSamples());
+      }
       
-      clipper.process(context);
+      clipper.process(oversampledContext);
       
-      for (int ch = 0; ch < totalNumInputChannels; ++ch) {
-          auto* out = buffer.getWritePointer(ch);
-          auto* dry = dryBuffer.getReadPointer(ch);
-          for (int i = 0; i < buffer.getNumSamples(); ++i) {
+      for (size_t ch = 0; ch < oversampledBlock.getNumChannels(); ++ch) {
+          auto* out = oversampledBlock.getChannelPointer(ch);
+          auto* dry = dryBuffer.getReadPointer((int)ch);
+          for (size_t i = 0; i < oversampledBlock.getNumSamples(); ++i) {
               out[i] = dry[i] * (1.0f - wetRatio) + out[i] * wetRatio;
           }
       }
   }
   
-  buffer.applyGain(1.0f / (1.0f + drive * 0.5f)); // Compensation
+  float compGain = 1.0f / (1.0f + drive * 0.5f);
+  for (size_t ch = 0; ch < oversampledBlock.getNumChannels(); ++ch) {
+      auto* ptr = oversampledBlock.getChannelPointer(ch);
+      for (size_t i = 0; i < oversampledBlock.getNumSamples(); ++i)
+          ptr[i] *= compGain;
+  }
+  
+  oversampling->processSamplesDown(block);
 
   autoGain.apply(buffer);
-  limiter.process(context);
+  juce::dsp::ProcessContextReplacing<float> outContext(block);
+  limiter.process(outContext);
 }
 
 bool PluginProcessor::hasEditor() const {

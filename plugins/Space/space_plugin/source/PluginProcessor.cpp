@@ -51,7 +51,13 @@ bool PluginProcessor::isMidiEffect() const {
 }
 
 double PluginProcessor::getTailLengthSeconds() const {
-  return 0.0;
+  float space = apvts.getRawParameterValue("space")->load();
+  float mappedSpace = vibe_core::SweetSpotCurve::map(space, 0.75f, 1.5f);
+  
+  // Reverb tail roughly scales with roomSize
+  // Room size is 0.3 to 1.0. A size of 1.0 can have a tail of 3-5 seconds.
+  float roomSize = juce::jmap(mappedSpace, 0.3f, 1.0f);
+  return juce::jmap(roomSize, 0.3f, 1.0f, 1.0f, 5.0f);
 }
 
 int PluginProcessor::getNumPrograms() {
@@ -80,7 +86,9 @@ void PluginProcessor::changeProgramName(int index,
 
 void PluginProcessor::updateParameters() {
   float space = apvts.getRawParameterValue("space")->load();
-  float mappedSpace = vibe_core::SweetSpotCurve::map(space, 0.75f, 1.5f);
+  smoothedSpace.setTargetValue(space);
+  float currentSpace = smoothedSpace.getNextValue();
+  float mappedSpace = vibe_core::SweetSpotCurve::map(currentSpace, 0.75f, 1.5f);
   
   juce::dsp::Reverb::Parameters reverbParams;
   reverbParams.roomSize = juce::jmap(mappedSpace, 0.3f, 1.0f);
@@ -105,6 +113,8 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   
   reverb.prepare(spec);
   
+  smoothedSpace.reset(sampleRate, 0.05);
+
   updateParameters();
 }
 

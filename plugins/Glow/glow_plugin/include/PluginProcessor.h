@@ -43,6 +43,8 @@ private:
   vibe_core::SafetyLimiter limiter;
 
   juce::dsp::WaveShaper<float> waveShaper;
+  std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
+  
   juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> tiltFilter;
   
   // Dynamic high shelf (using a simple envelope follower)
@@ -51,6 +53,9 @@ private:
 
   // Stereo width
   float currentWidth { 1.0f };
+
+  // Smoothed parameters
+  juce::SmoothedValue<float> smoothedGlow;
 
   // Helper variables
   double currentSampleRate { 44100.0 };

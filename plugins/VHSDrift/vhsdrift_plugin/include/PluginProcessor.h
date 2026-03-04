@@ -58,6 +58,9 @@ private:
   // Soft clipper
   juce::dsp::WaveShaper<float> softClip;
 
+  // Smoothed parameters
+  juce::SmoothedValue<float> smoothedDrift;
+
   // Helper variables
   double currentSampleRate { 44100.0 };
   float currentWowPhase { 0.0f };
