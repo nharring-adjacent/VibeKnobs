@@ -11,6 +11,7 @@ public:
 
 private:
   PluginProcessor& processorRef;
+  vibe_core::VibeLookAndFeel vibeLookAndFeel;
 
   juce::Slider subPumpKnob;
   std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> subPumpAttachment;

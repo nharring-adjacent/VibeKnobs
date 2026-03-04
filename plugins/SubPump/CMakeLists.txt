@@ -61,3 +61,6 @@ target_link_libraries(
 
 # Adds all the targets configured in the "test" folder.
 add_subdirectory(test)
+
+# Auto-scan and embed UI resources
+vibe_configure_resources(subpump_plugin ${CMAKE_CURRENT_SOURCE_DIR})

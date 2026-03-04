@@ -11,6 +11,7 @@ public:
 
 private:
   PluginProcessor& processorRef;
+  vibe_core::VibeLookAndFeel vibeLookAndFeel;
 
   juce::Slider widenKnob;
   std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> widenAttachment;

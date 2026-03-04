@@ -23,4 +23,5 @@ target_link_libraries(
         juce::juce_dsp
         juce::juce_audio_utils
         juce::juce_audio_devices
+        juce::juce_gui_basics
 )

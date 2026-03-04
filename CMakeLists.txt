@@ -66,6 +66,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   set_directory_properties(PROPERTIES JUCE_VST3_COPY_DIR "$ENV{LOCALAPPDATA}/Programs/Common/VST3")
 endif()
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibeResources.cmake)
+
 # Shared module that all plugins will depend on
 add_subdirectory(shared/vibe_core)
 
@@ -83,3 +85,4 @@ add_subdirectory(plugins/Pluck)
 add_subdirectory(plugins/Bite)
 
 enable_testing()
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibeResources.cmake)
