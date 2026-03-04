@@ -26,3 +26,4 @@ END_JUCE_MODULE_DECLARATION
 #include "utilities/SweetSpotCurve.h"
 #include "utilities/SafetyLimiter.h"
 #include "utilities/AutoGain.h"
+#include "testing/PerformanceTester.h"
